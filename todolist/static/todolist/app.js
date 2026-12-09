@@ -1,6 +1,11 @@
 /* Shared behaviour for task lists: mark done, filters, tabs, and highlighting a just-saved task. */
 (function () {
   "use strict";
+  // Tell the server this device's time zone, so days roll over at the user's midnight.
+  try {
+    var zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (zone) document.cookie = "tz=" + encodeURIComponent(zone) + "; path=/todolist/; max-age=31536000; SameSite=Lax";
+  } catch (e) {}
   var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
 
   // Tick / untick a task (#14). On failure the checkbox goes back and the user is told.

@@ -746,3 +746,40 @@ class Notifications(Base):
         self.assertFalse(TimerAlarm.objects.exists())
         self.client.logout()
         self.assertEqual(post("/todolist/timer/alarm/cancel/").status_code, 302)                # sign-in needed
+
+
+class LocalDay(TestCase):
+    """Days roll over at the user's midnight, not the server's (UTC)."""
+    def setUp(self):
+        self.user = User.objects.create_user("dana")
+        self.client.force_login(self.user)
+
+    def test_cookie_zone_decides_today(self):
+        from unittest import mock
+        # 23:30 in New York on 8 Dec is already 9 Dec in UTC.
+        late_evening = datetime.datetime(2026, 12, 9, 4, 30, tzinfo=datetime.timezone.utc)
+        item = make_item(self.user, recurrence="daily", status=True, last_reset=datetime.date(2026, 12, 8))
+        self.client.cookies["tz"] = "America/New_York"
+        with mock.patch("django.utils.timezone.now", return_value=late_evening):
+            self.client.get("/todolist/")
+        item.refresh_from_db()
+        self.assertTrue(item.status)              # still 8 Dec where the user is: stays done
+        self.assertEqual(item.last_reset, datetime.date(2026, 12, 8))
+        next_morning = late_evening + datetime.timedelta(hours=10)
+        with mock.patch("django.utils.timezone.now", return_value=next_morning):
+            resp = self.client.get("/todolist/")
+        item.refresh_from_db()
+        self.assertFalse(item.status)             # 9 Dec: starts over and is back in Today
+        self.assertIn(item, list(resp.context["today_items"]))
+
+    def test_saved_zone_used_without_cookie_and_bad_cookie_ignored(self):
+        from .middleware import user_zone
+        from .models import NotificationSettings
+        from django.test import RequestFactory
+        NotificationSettings.objects.create(user=self.user, timezone="Asia/Kolkata")
+        req = RequestFactory().get("/todolist/"); req.user = self.user
+        self.assertEqual(str(user_zone(req)), "Asia/Kolkata")
+        req.COOKIES["tz"] = "Not/AZone"
+        self.assertEqual(str(user_zone(req)), "Asia/Kolkata")
+        req.COOKIES["tz"] = "Europe/Paris"
+        self.assertEqual(str(user_zone(req)), "Europe/Paris")
