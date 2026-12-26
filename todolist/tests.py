@@ -190,16 +190,18 @@ class TodayAndTags(Base):
         now = timezone.now()
         make_item(self.alice, todo_item="Due today", due_date=now)
         make_item(self.alice, todo_item="Overdue thing", due_date=now - datetime.timedelta(days=3))
-        make_item(self.alice, todo_item="Next week", due_date=now + datetime.timedelta(days=7))
+        make_item(self.alice, todo_item="Started, due next week", due_date=now + datetime.timedelta(days=7))
+        make_item(self.alice, todo_item="Starts next week", start_date=now + datetime.timedelta(days=7),
+                  due_date=now + datetime.timedelta(days=8))
         make_item(self.alice, todo_item="Daily habit", recurrence="daily", due_date=now + datetime.timedelta(days=30),
                   last_reset=timezone.localdate())
         make_item(self.alice, todo_item="Already done", due_date=now, status=True)
         self.login(self.alice)
         body = self.client.get("/todolist/").content.decode()
         today = body[body.index('id="Today"'):body.index('id="Recurring"')]
-        for title in ("Due today", "Overdue thing", "Daily habit"):
+        for title in ("Due today", "Overdue thing", "Daily habit", "Started, due next week"):
             self.assertIn(title, today)
-        for title in ("Next week", "Already done"):
+        for title in ("Starts next week", "Already done"):
             self.assertNotIn(title, today)
         self.assertIn("Overdue", today)
 
@@ -436,6 +438,23 @@ class PhoneFirstHome(Base):
     def test_more_options_carries_the_text_into_the_form(self):
         page = self.client.get("/todolist/additem/?text=Book+flights")
         self.assertEqual(page.context["form"].initial["todo_item"], "Book flights")
+
+    def test_started_tasks_due_later_are_grouped_last(self):
+        now = timezone.now()
+        due = make_item(self.alice, todo_item="Pay rent", due_date=now)
+        later = make_item(self.alice, todo_item="Finish background check", start_date=now - datetime.timedelta(days=1),
+                          due_date=now + datetime.timedelta(days=4))
+        undated = make_item(self.alice, todo_item="Read a book", start_date=None, due_date=now + datetime.timedelta(days=9))
+        page = self.client.get("/todolist/")
+        for item in (later, undated):
+            self.assertIn(item, page.context["upcoming_items"])
+            self.assertNotIn(item, page.context["due_today_items"])
+        self.assertIn(due, page.context["due_today_items"])
+        today = page.content.decode().split('id="Today"')[1].split('id="Recurring"')[0]
+        self.assertLess(today.index("Due today"), today.index("Started, due later"))
+        self.assertLess(today.index("Pay rent"), today.index("Finish background check"))
+        # still listed under One-off too
+        self.assertIn(later, page.context["list_of_items"])
 
     def test_overdue_tasks_are_grouped_first(self):
         late = make_item(self.alice, todo_item="Pay the bill", due_date=timezone.now() - datetime.timedelta(days=2))
