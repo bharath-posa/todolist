@@ -28,15 +28,19 @@ def index(request):
     recurring_items = items.filter(recurring_task=True).order_by('status', '-itemPriority')
     completed_items = items.filter(status=True).order_by('-due_date')
     list_of_items = items.filter(recurring_task=False, status=False).order_by('due_date')
-    # Today: unfinished tasks due today or overdue, plus repeating tasks not yet done this period.
-    end_of_today = timezone.make_aware(datetime.datetime.combine(today, datetime.time.max))
-    today_items = (items.filter(status=False)
-                   .filter(Q(recurring_task=True) | Q(due_date__lte=end_of_today))
-                   .order_by('-itemPriority', 'due_date'))
-    # Today is shown in two groups: one-off tasks whose due day has passed, then the rest.
+    # Today: unfinished tasks that are due today or overdue, repeating tasks not yet done this period, and
+    # one-off tasks that have started but aren't due yet (no start date counts as started).
     start_of_today = timezone.make_aware(datetime.datetime.combine(today, datetime.time.min))
+    end_of_today = timezone.make_aware(datetime.datetime.combine(today, datetime.time.max))
+    started = Q(start_date__lte=end_of_today) | Q(start_date__isnull=True)
+    today_items = (items.filter(status=False)
+                   .filter(Q(recurring_task=True) | Q(due_date__lte=end_of_today) | started)
+                   .order_by('-itemPriority', 'due_date'))
+    # Shown in three groups: one-off tasks whose due day has passed, what's due today (and repeats), and
+    # started one-off tasks that are due on a later day.
     overdue_items = today_items.filter(recurring_task=False, due_date__lt=start_of_today)
-    due_today_items = today_items.exclude(id__in=overdue_items.values('id'))
+    upcoming_items = today_items.filter(recurring_task=False, due_date__gt=end_of_today)
+    due_today_items = today_items.exclude(id__in=overdue_items.values('id')).exclude(id__in=upcoming_items.values('id'))
     by_lower = {}
     for tags in items.values_list('tags', flat=True):
         for t in split_tags(tags):
@@ -56,6 +60,7 @@ def index(request):
     context = {
         'highlight': highlight,
         'today_items': today_items, 'overdue_items': overdue_items, 'due_today_items': due_today_items,
+        'upcoming_items': upcoming_items,
         'recurring_items': recurring_items, 'list_of_items': list_of_items,
         'completed_items': completed_items, 'logged_user': user.username, 'all_tags': all_tags,
         'priority_choices': PRIORITY_CHOICES, 'now': timezone.now(),
